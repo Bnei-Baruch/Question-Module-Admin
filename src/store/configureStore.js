@@ -3,7 +3,7 @@ import { createLogger } from 'redux-logger';
 import questionsReducer from '../reducers/questions';
 import busyIndicatorReducer from '../reducers/busyIndicator';
 import notificationReducer from '../reducers/notification';
-import userReducer from '../reducers/user';
+import liveReducer from '../reducers/live';
 import oidcUserReducer from './oidcUserSlice';
 
 const middleware = getDefaultMiddleware =>
@@ -15,7 +15,7 @@ const middleware = getDefaultMiddleware =>
 
 export const store = configureStore({
   reducer: {
-    user:          userReducer,
+    live:          liveReducer,
     busyIndicator: busyIndicatorReducer,
     notification:  notificationReducer,
     questions:     questionsReducer,

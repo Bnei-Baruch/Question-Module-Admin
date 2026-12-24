@@ -1,0 +1,245 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"sort"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	mqtt "github.com/eclipse/paho.mqtt.golang"
+)
+
+var (
+	errNotFound    = errors.New("question was not found")
+	errUnavailable = errors.New("message broker is unavailable")
+)
+
+const publishTimeout = 5 * time.Second
+
+// Store holds the questions. The broker is the storage: every question is a retained message
+// in <prefix>/<event>/<id>, and the map is a copy of them. This service is the only writer.
+type Store struct {
+	client mqtt.Client
+	prefix string
+
+	write sync.Mutex // serializes changes; held while publishing
+
+	mu           sync.Mutex // guards the fields below; never held while publishing
+	questions    map[string]Question
+	deleted      map[string]time.Time // so that a late retained message does not bring a question back
+	lastRetained time.Time
+}
+
+func NewStore(opts *mqtt.ClientOptions, prefix string) *Store {
+	s := &Store{prefix: prefix, questions: map[string]Question{}, deleted: map[string]time.Time{}}
+	var connected atomic.Bool // has been connected before
+	opts.SetOrderMatters(false).
+		SetAutoReconnect(true).
+		SetConnectRetry(true).
+		SetConnectRetryInterval(2 * time.Second).
+		SetMaxReconnectInterval(10 * time.Second).
+		SetConnectionLostHandler(func(_ mqtt.Client, err error) { slog.Warn("mqtt connection lost", "err", err) }).
+		SetOnConnectHandler(func(c mqtt.Client) {
+			slog.Info("mqtt connected")
+			t := c.Subscribe(prefix+"/+/+", 1, s.onMessage)
+			if t.Wait(); t.Error() != nil {
+				slog.Error("mqtt subscribe", "err", t.Error())
+			}
+			if connected.Swap(true) {
+				// The broker may have lost its retained messages, or missed our last ones.
+				s.republish()
+			}
+		})
+	s.client = mqtt.NewClient(opts)
+	return s
+}
+
+// Load connects and waits until the broker has stopped sending retained questions.
+// MQTT has no "end of retained messages" mark. A question that arrives later is still added.
+func (s *Store) Load(quiet time.Duration) error {
+	if t := s.client.Connect(); t.Wait() && t.Error() != nil {
+		return t.Error()
+	}
+	s.mu.Lock()
+	s.lastRetained = time.Now()
+	s.mu.Unlock()
+	for {
+		s.mu.Lock()
+		left := quiet - time.Since(s.lastRetained)
+		n := len(s.questions)
+		s.mu.Unlock()
+		if left <= 0 {
+			slog.Info("questions loaded", "count", n)
+			return nil
+		}
+		time.Sleep(left)
+	}
+}
+
+func (s *Store) Connected() bool { return s.client.IsConnectionOpen() }
+
+func (s *Store) topic(event, id string) string { return s.prefix + "/" + event + "/" + id }
+
+func (s *Store) onMessage(_ mqtt.Client, m mqtt.Message) {
+	// Messages that are not retained are echoes of our own.
+	if !m.Retained() || len(m.Payload()) == 0 {
+		return
+	}
+	parts := strings.Split(strings.TrimPrefix(m.Topic(), s.prefix+"/"), "/")
+	var q Question
+	if err := json.Unmarshal(m.Payload(), &q); err != nil || len(parts) != 2 || q.ID != parts[1] || q.Event != parts[0] {
+		slog.Error("bad retained question", "topic", m.Topic(), "err", err)
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.lastRetained = time.Now()
+	if _, gone := s.deleted[q.ID]; gone {
+		return
+	}
+	if _, known := s.questions[q.ID]; !known {
+		s.questions[q.ID] = q
+	}
+}
+
+func (s *Store) publish(topic string, payload []byte) error {
+	if !s.client.IsConnectionOpen() {
+		return errUnavailable
+	}
+	t := s.client.Publish(topic, 1, true, payload)
+	if !t.WaitTimeout(publishTimeout) || t.Error() != nil {
+		slog.Error("mqtt publish", "topic", topic, "err", t.Error())
+		return errUnavailable
+	}
+	return nil
+}
+
+// put publishes the question and, once the broker has it, updates the copy. Needs s.write.
+func (s *Store) put(q Question) error {
+	payload, err := json.Marshal(q)
+	if err != nil {
+		return err
+	}
+	if err := s.publish(s.topic(q.Event, q.ID), payload); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.questions[q.ID] = q
+	s.mu.Unlock()
+	return nil
+}
+
+// remove deletes the question. Needs s.write.
+func (s *Store) remove(q Question) error {
+	if err := s.publish(s.topic(q.Event, q.ID), nil); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	delete(s.questions, q.ID)
+	s.deleted[q.ID] = time.Now()
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *Store) republish() {
+	s.write.Lock()
+	defer s.write.Unlock()
+	for _, q := range s.List(func(Question) bool { return true }) {
+		if s.put(q) != nil {
+			return // the next connect will do it
+		}
+	}
+}
+
+func (s *Store) Add(q Question) error {
+	s.write.Lock()
+	defer s.write.Unlock()
+	return s.put(q)
+}
+
+func (s *Store) get(id string) (Question, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	q, ok := s.questions[id]
+	return q, ok
+}
+
+func (s *Store) Update(id string, change func(*Question)) error {
+	s.write.Lock()
+	defer s.write.Unlock()
+	q, ok := s.get(id)
+	if !ok {
+		return errNotFound
+	}
+	before := q
+	if change(&q); q == before {
+		return nil
+	}
+	return s.put(q)
+}
+
+// Swap exchanges the places of two questions in the broadcast queue.
+func (s *Store) Swap(a, b string) error {
+	s.write.Lock()
+	defer s.write.Unlock()
+	qa, okA := s.get(a)
+	qb, okB := s.get(b)
+	if !okA || !okB {
+		return errNotFound
+	}
+	qa.BroadcastOrderingIndex, qb.BroadcastOrderingIndex = qb.BroadcastOrderingIndex, qa.BroadcastOrderingIndex
+	if err := s.put(qa); err != nil {
+		return err
+	}
+	return s.put(qb)
+}
+
+// Remove deletes all the questions that match.
+func (s *Store) Remove(match func(Question) bool) error {
+	s.write.Lock()
+	defer s.write.Unlock()
+	for _, q := range s.List(match) {
+		if err := s.remove(q); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// List returns the questions that match, oldest first.
+func (s *Store) List(match func(Question) bool) []Question {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	list := []Question{}
+	for _, q := range s.questions {
+		if match(q) {
+			list = append(list, q)
+		}
+	}
+	sort.Slice(list, func(i, j int) bool {
+		if list[i].Timestamp != list[j].Timestamp {
+			return list[i].Timestamp < list[j].Timestamp
+		}
+		return list[i].ID < list[j].ID
+	})
+	return list
+}
+
+// Expire removes the questions older than ttl.
+func (s *Store) Expire(ttl time.Duration) {
+	limit := time.Now().Add(-ttl).UnixMilli()
+	if err := s.Remove(func(q Question) bool { return q.Timestamp < limit }); err != nil {
+		slog.Error("expire questions", "err", err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, at := range s.deleted {
+		if time.Since(at) > ttl {
+			delete(s.deleted, id)
+		}
+	}
+}

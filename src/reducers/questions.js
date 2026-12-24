@@ -5,7 +5,14 @@ const questionsSlice = createSlice({
   initialState: [],
   reducers: {
     setQuestions:             (state, { payload }) => [...payload].reverse(),
-    addQuestion:              (state, { payload }) => { state.push(payload); },
+    upsertQuestion:           (state, { payload: { question, keepTranslation } }) => {
+      const i = state.findIndex(q => q._id === question._id);
+      if (i < 0) { state.push(question); return; }
+      const { he } = state[i].question.translation;
+      state[i] = question;
+      if (keepTranslation) state[i].question.translation.he = he;
+    },
+    removeQuestion:           (state, { payload }) => state.filter(q => q._id !== payload),
     editQuestionTranslation:  (state, { payload: { questionId, text } }) => {
       const q = state.find(q => q._id === questionId);
       if (q) q.question.translation.he = text;
@@ -42,7 +49,8 @@ const questionsSlice = createSlice({
 
 export const {
   setQuestions,
-  addQuestion,
+  upsertQuestion,
+  removeQuestion,
   editQuestionTranslation,
   markQuestionAsRead,
   discardQuestion,
@@ -52,17 +60,5 @@ export const {
   broadcastOrder,
   clearAll,
 } = questionsSlice.actions;
-
-// Aliases used by socket.js (keep same names the socket dispatches)
-export const _setQuestions             = setQuestions;
-export const _editQuestionTranslation  = editQuestionTranslation;
-export const _markQuestionAsRead       = markQuestionAsRead;
-export const _discardQuestion          = discardQuestion;
-export const _approvedForBroadcast     = approvedForBroadcast;
-export const _disapprovedForBroadcast  = disapprovedForBroadcast;
-export const _hasBeenAsked             = hasBeenAsked;
-export const _broadcastOrder           = broadcastOrder;
-export const _clearAll                 = clearAll;
-export const updateQuestionTranslation = editQuestionTranslation;
 
 export default questionsSlice.reducer;

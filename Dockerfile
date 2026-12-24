@@ -1,21 +1,19 @@
-# Stage 1: build the React/Vite frontend
-FROM node:20-alpine AS builder
-WORKDIR /usr/src/app
+FROM node:24-alpine AS frontend
+WORKDIR /app
 COPY package*.json ./
 RUN npm ci
 COPY . .
 RUN npm run build
 
-# Stage 2: production image — Express + built assets only
-FROM node:20-alpine
-WORKDIR /usr/src/app
-COPY package*.json ./
-RUN npm ci --omit=dev
-COPY server.js .
-COPY server/ ./server/
-COPY public/ ./public/
-COPY --from=builder /usr/src/app/dist ./dist
+FROM golang:1.27-alpine AS backend
+WORKDIR /app
+COPY backend/ ./
+RUN CGO_ENABLED=0 go build -o /qst .
 
-ENV PORT=2200
+FROM alpine:3
+RUN apk add --no-cache ca-certificates
+WORKDIR /app
+COPY --from=backend /qst ./
+COPY --from=frontend /app/dist ./dist
 EXPOSE 2200
-CMD ["node", "server.js"]
+CMD ["./qst"]

@@ -30,11 +30,7 @@ export default defineConfig({
     port: 3000,
     host: '0.0.0.0',
     proxy: {
-      '/api': 'http://localhost:2200',
-      '/socket.io': {
-        target: 'http://localhost:2200',
-        ws: true
-      }
+      '/api': 'http://localhost:2200'
     }
   }
 })

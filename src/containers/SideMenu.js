@@ -29,9 +29,6 @@ export default function SideMenu({ open, toggle }) {
           <List style={{ padding: 15, cursor: 'pointer', display: 'flex' }} onClick={() => route('speaker')}>
             Speaker Admin
           </List>
-          <List style={{ padding: 15, cursor: 'pointer', display: 'flex' }} onClick={() => route('tags')}>
-            Admin Tags
-          </List>
           {/* <List style={{ padding: 15, cursor: 'pointer', display: 'flex' }} onClick={() => route('rav')}>
             Rav View
           </List> */}

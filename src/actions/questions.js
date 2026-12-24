@@ -1,21 +1,5 @@
-export {
-  setQuestions as _setQuestions,
-  addQuestion,
-  editQuestionTranslation as _editQuestionTranslation,
-  markQuestionAsRead as _markQuestionAsRead,
-  discardQuestion as _discardQuestion,
-  approvedForBroadcast as _approvedForBroadcast,
-  disapprovedForBroadcast as _disapprovedForBroadcast,
-  hasBeenAsked as _hasBeenAsked,
-  broadcastOrder as _broadcastOrder,
-  clearAll as _clearAll,
-  updateQuestionTranslation,
-} from '../reducers/questions';
-
 import { api } from '../utils/data';
-import { pushToServerEditQuestionTranslation } from 'utils/socket';
 import {
-  setQuestions,
   editQuestionTranslation,
   markQuestionAsRead as _markRead,
   discardQuestion as _discard,
@@ -25,21 +9,37 @@ import {
   broadcastOrder as _order,
   clearAll as _clearAllAction,
 } from '../reducers/questions';
-import { showNotification } from '../reducers/notification';
 
-let timers = {};
+// Translations being typed or saved, by question id.
+const edits = {};
+
+export const isEditing = questionId => !!edits[questionId];
 
 export const editQuestionTranslationAsync = (questionId, text) => dispatch => {
   dispatch(editQuestionTranslation({ questionId, text }));
-  timers[questionId] && clearTimeout(timers[questionId]);
-  timers[questionId] = setTimeout(() => {
-    pushToServerEditQuestionTranslation(questionId, text);
-  }, 300);
+  clearTimeout(edits[questionId]?.timer);
+  edits[questionId] = { text, timer: setTimeout(() => saveTranslation(questionId), 300) };
 };
 
-export const getQuestions = () => async dispatch => {
-  const questions = await api({ type: 'getQuestions' });
-  dispatch(setQuestions(questions));
+// Repeats until the text is saved, e.g. after the connection is back.
+const saveTranslation = async questionId => {
+  const edit = edits[questionId];
+  try {
+    await api({
+      type: 'questionAction',
+      data: { action: 'editTranslation', questionId, text: edit.text },
+      disableBI: true,
+      disableErrorHandle: true,
+    });
+  } catch (err) {
+    const status = err.response?.status;
+    const retry = !status || status === 401 || status >= 500;
+    if (retry) {
+      if (edits[questionId] === edit) edit.timer = setTimeout(() => saveTranslation(questionId), 3000);
+      return;
+    }
+  }
+  if (edits[questionId] === edit) delete edits[questionId];
 };
 
 export const markQuestionAsRead = questionId => async (dispatch, getState) => {
@@ -65,9 +65,9 @@ export const approvedForBroadcast = questionId => async dispatch => {
   await api({ type: 'questionAction', data: { action: 'approvedForBroadcast', questionId, index } });
 };
 
-export const clearAll = () => async dispatch => {
+export const clearAll = () => async (dispatch, getState) => {
   dispatch(_clearAllAction());
-  await api({ type: 'questionAction', data: { action: 'clearAll' } });
+  await api({ type: 'questionAction', data: { action: 'clearAll', event: getState().live.event } });
 };
 
 export const hasBeenAsked = questionId => async dispatch => {

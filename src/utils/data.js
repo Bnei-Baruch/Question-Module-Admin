@@ -7,6 +7,10 @@ export let dispatch, getState;
 const urlPrefix = '';
 
 const apiMap = {
+    config: {
+        url: '/api/config',
+        method: 'get'
+    },
     getQuestions: {
         url: '/api/getQuestions',
         method: 'post'
@@ -17,22 +21,21 @@ const apiMap = {
     }
 }
 
-const getHeaders = (isFormData) => {
-    return {};
+const getHeaders = () => {
+    const token = getState().oidcUser.user?.access_token;
+    return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
 export function api(cfg) {
-    console.log('api', cfg, dispatch);
     !cfg.disableBI && dispatch(incrementBusyIndicator());
     return new Promise((resolve, reject) => {
         axios({
             url: urlPrefix + apiMap[cfg.type].url,
-            data: {...cfg.data, serialUserId: getState().user.serialUserId},
+            data: cfg.data,
             method: apiMap[cfg.type].method.toLowerCase(),
-            headers: !cfg.dontSendHeaders && getHeaders(cfg.isFormData)
+            headers: !cfg.dontSendHeaders && getHeaders()
         }).then(res => {
             !cfg.disableBI && dispatch(decrementBusyIndicator());
-            console.log('api res', res.data);
             resolve(res.data);
         }, err => {
             !cfg.disableBI && dispatch(decrementBusyIndicator());
@@ -40,8 +43,9 @@ export function api(cfg) {
 
             !cfg.disableErrorHandle && dispatch(showNotification({
                 title: 'Error',
-                text: err.response.data.msg,
+                text: err.response?.data?.msg || 'No connection to the server',
             }));
+            reject(err);
         });
 });
 }
