@@ -1,0 +1,15 @@
+[Unit]
+Description=Questions service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+WorkingDirectory=/opt/qst-admin
+EnvironmentFile=/opt/qst-admin/.env
+ExecStart=/opt/qst-admin/qst
+DynamicUser=yes
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
