@@ -41,6 +41,7 @@ jobs:
           MQTT_USER: ${{ secrets.MQTT_USER }}
           MQTT_PASSWORD: ${{ secrets.MQTT_PASSWORD }}
           GOOGLE_TRANSLATE_API_KEY: ${{ secrets.GOOGLE_TRANSLATE_API_KEY }}
+          ADMIN_ROLES: ${{ vars.ADMIN_ROLES }}
         run: |
           umask 077
           echo "PORT=2200" > .env
@@ -48,6 +49,8 @@ jobs:
             [ -n "${!name}" ] || { echo "secret $name is not set"; exit 1; }
             printf "%s='%s'\n" "$name" "${!name}" >> .env
           done
+          [ -n "$ADMIN_ROLES" ] || echo "::warning::ADMIN_ROLES is not set, everyone who is signed in is an operator"
+          printf "ADMIN_ROLES='%s'\n" "$ADMIN_ROLES" >> .env
 
       - name: Create deployment archive
         run: tar czf deploy.tar.gz --owner=0 --group=0 qst dist/ .env

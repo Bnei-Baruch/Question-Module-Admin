@@ -25,6 +25,7 @@ const publishTimeout = 5 * time.Second
 type Store struct {
 	client mqtt.Client
 	prefix string
+	ready  chan error // result of the first subscription
 
 	write sync.Mutex // serializes changes; held while publishing
 
@@ -42,7 +43,7 @@ type Change struct {
 }
 
 func NewStore(opts *mqtt.ClientOptions, prefix string) *Store {
-	s := &Store{prefix: prefix, questions: map[string]Question{}, deleted: map[string]time.Time{}, subs: map[chan Change]string{}}
+	s := &Store{prefix: prefix, questions: map[string]Question{}, deleted: map[string]time.Time{}, subs: map[chan Change]string{}, ready: make(chan error, 1)}
 	var connected atomic.Bool // has been connected before
 	opts.SetOrderMatters(false).
 		SetAutoReconnect(true).
@@ -52,17 +53,51 @@ func NewStore(opts *mqtt.ClientOptions, prefix string) *Store {
 		SetConnectionLostHandler(func(_ mqtt.Client, err error) { slog.Warn("mqtt connection lost", "err", err) }).
 		SetOnConnectHandler(func(c mqtt.Client) {
 			slog.Info("mqtt connected")
-			t := c.Subscribe(prefix+"/+/+", 1, s.onMessage)
-			if t.Wait(); t.Error() != nil {
-				slog.Error("mqtt subscribe", "err", t.Error())
+			err := subscribe(c, prefix+"/+/+", s.onMessage)
+			if err != nil {
+				slog.Error("mqtt subscribe", "err", err)
 			}
 			if connected.Swap(true) {
 				// The broker may have lost its retained messages, or missed our last ones.
 				s.republish()
+			} else {
+				s.ready <- err
 			}
 		})
 	s.client = mqtt.NewClient(opts)
 	return s
+}
+
+// subscribe also reports a refusal: the broker answers it with a code that paho does not check.
+func subscribe(c mqtt.Client, topic string, h mqtt.MessageHandler) error {
+	t := c.Subscribe(topic, 1, h)
+	if t.Wait(); t.Error() != nil {
+		return t.Error()
+	}
+	if t.(*mqtt.SubscribeToken).Result()[topic] > 2 {
+		return errors.New("the broker does not allow to subscribe to " + topic)
+	}
+	return nil
+}
+
+// checkPublish makes sure that our messages are delivered. The broker confirms a message even if
+// it drops it for lack of permission (MQTT 3.1.1), so questions would be lost silently.
+func (s *Store) checkPublish() error {
+	topic := s.topic("check", newID())
+	echo := make(chan struct{}, 1)
+	s.client.AddRoute(topic, func(mqtt.Client, mqtt.Message) {
+		select {
+		case echo <- struct{}{}:
+		default:
+		}
+	})
+	s.client.Publish(topic, 1, false, "check")
+	select {
+	case <-echo:
+		return nil
+	case <-time.After(publishTimeout):
+		return errors.New("the broker does not allow to publish to " + s.prefix + "/+/+")
+	}
 }
 
 // Load connects and waits until the broker has stopped sending retained questions.
@@ -70,6 +105,12 @@ func NewStore(opts *mqtt.ClientOptions, prefix string) *Store {
 func (s *Store) Load(quiet time.Duration) error {
 	if t := s.client.Connect(); t.Wait() && t.Error() != nil {
 		return t.Error()
+	}
+	if err := <-s.ready; err != nil {
+		return err
+	}
+	if err := s.checkPublish(); err != nil {
+		return err
 	}
 	s.mu.Lock()
 	s.lastRetained = time.Now()

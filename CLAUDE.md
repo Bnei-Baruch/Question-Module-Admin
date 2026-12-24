@@ -9,6 +9,7 @@ npm start                          # admin on :3000, proxies /api to :2200
 npm run build                      # admin into dist/
 cd backend && go run .             # service on :2200 (STATIC_DIR=../dist to serve the admin)
 cd backend && go test -race ./...  # needs nothing installed, the broker is in-process
+cd backend && QST_TEST_MQTT_URL=tcp://host:1883 go test -v -run TestRealBroker .  # against a real EMQX, in qst-test/#
 npm run docker:build
 ```
 

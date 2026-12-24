@@ -22,6 +22,7 @@ import (
 	broker "github.com/mochi-mqtt/server/v2"
 	"github.com/mochi-mqtt/server/v2/hooks/auth"
 	"github.com/mochi-mqtt/server/v2/listeners"
+	"github.com/mochi-mqtt/server/v2/packets"
 )
 
 func startBroker(t *testing.T, addr string) (*broker.Server, string, func()) {
@@ -265,6 +266,43 @@ func TestBrokerRestart(t *testing.T) {
 		_, ok := b.Topics.Retained.Get("questions/galaxy/1")
 		return ok
 	})
+}
+
+// denyHook refuses to read or to write questions, as EMQX does without permissions in its ACL.
+type denyHook struct {
+	broker.HookBase
+	write bool
+}
+
+func (h *denyHook) Provides(b byte) bool {
+	return b == broker.OnACLCheck || b == broker.OnConnectAuthenticate
+}
+func (h *denyHook) OnConnectAuthenticate(*broker.Client, packets.Packet) bool { return true }
+func (h *denyHook) OnACLCheck(_ *broker.Client, _ string, write bool) bool    { return write != h.write }
+
+func TestNoPermission(t *testing.T) {
+	for _, write := range []bool{false, true} {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		addr := l.Addr().String()
+		l.Close()
+		b := broker.New(nil)
+		b.AddHook(&denyHook{write: write}, nil)
+		b.AddListener(listeners.NewTCP(listeners.Config{ID: "t", Address: addr}))
+		if err := b.Serve(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { b.Close() })
+		s := NewStore(mqtt.NewClientOptions().AddBroker("tcp://"+addr).SetClientID("qst"), "questions")
+		if err := s.Load(200 * time.Millisecond); err == nil {
+			t.Error("the service must not start without permissions, write:", write)
+		} else {
+			t.Log(err)
+		}
+		s.client.Disconnect(0)
+	}
 }
 
 func TestExpire(t *testing.T) {
