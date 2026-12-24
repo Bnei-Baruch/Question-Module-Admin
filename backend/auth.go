@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
@@ -14,9 +15,18 @@ import (
 type Claims struct {
 	Sub         string `json:"sub"`
 	Exp         int64  `json:"exp"`
+	Name        string `json:"name"`
+	GivenName   string `json:"given_name"`
+	FamilyName  string `json:"family_name"`
 	RealmAccess struct {
 		Roles []string `json:"roles"`
 	} `json:"realm_access"`
+}
+
+// FullName is the first and the last name of the account.
+func (c *Claims) FullName() string {
+	full := strings.Join(strings.Fields(c.GivenName+" "+c.FamilyName), " ")
+	return cmp.Or(full, strings.TrimSpace(c.Name))
 }
 
 type Auth struct {

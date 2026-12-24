@@ -21,8 +21,8 @@ There is no database. A question is a retained MQTT message in `questions/<event
 message deletes it. The service is the only writer and keeps a copy in memory (`store.go`): it loads
 it from the broker on start and publishes everything again after a reconnect. Questions live 24 hours.
 
-All `/api` routes need `Authorization: Bearer <Keycloak access token>` (`auth.go`). The author is the
-`sub` of the token, `serialUserId` in the body is ignored.
+All `/api` routes need `Authorization: Bearer <Keycloak access token>` (`auth.go`). The author's id
+and name are taken from the token, `serialUserId` and `user.name` in the body are ignored.
 
 - `POST /api/ask`, `POST /api/feed` are used by galaxy3, GalaxyRN and vh-dash. Keep their format.
 - `POST /api/getQuestions`, `POST /api/questionAction`, `GET /api/config`, `GET /api/live` are for the
@@ -39,6 +39,10 @@ never talks to the broker, changes go through `/api/questionAction`. Pages: `/or
 Render question text only as plain text, it comes from users.
 
 ## Deploy
+
+From a computer: `deploy/deploy.sh root@host`, settings are taken from `backend/.env`. It tries the new
+service next to the running one, makes a backup in `/root/qst-backups` and rolls back if the start fails.
+`deploy/deploy.sh root@host rollback` returns the previous state.
 
 A push to `main` runs `.github/workflows/deploy.yml`: tests, build, copy to `/opt/qst-admin`, restart of
 `qst.server.service`. The unit is `deploy/qst.server.service`, it is installed by hand once.

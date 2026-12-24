@@ -130,12 +130,14 @@ func (a *API) ask(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// Who asks is known from the token, what the client sends is ignored.
+	body.User.SerialUserID, body.User.Name = claimsOf(r).Sub, claimsOf(r).FullName()
 	for _, check := range []struct {
 		bad bool
 		msg string
 	}{
 		{body.Question.Content == "", "question content was not found"},
-		{body.User.Name == "", "user name was not found"},
+		{body.User.Name == "", "user name was not found in the token"},
 		{body.User.Gender == "", "user gender was not found"},
 		{body.User.Gender != "male" && body.User.Gender != "female", `wrong user gender enum should be "male" or "female"`},
 		{body.User.GalaxyRoom == "", "user galaxy room was not found"},
@@ -156,7 +158,6 @@ func (a *API) ask(w http.ResponseWriter, r *http.Request) {
 		User:                   body.User,
 		BroadcastOrderingIndex: -1,
 	}
-	q.User.SerialUserID = claimsOf(r).Sub // never from the body
 
 	if err := a.store.Add(q); err != nil {
 		writeStoreError(w, err)

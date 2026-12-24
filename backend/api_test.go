@@ -84,7 +84,7 @@ func (e *testEnv) token(key *rsa.PrivateKey, issuer, sub string, ttl time.Durati
 		e.t.Fatal(err)
 	}
 	raw, _ := jwt.Signed(signer).Claims(jwt.Claims{Issuer: issuer, Subject: sub, Expiry: jwt.NewNumericDate(time.Now().Add(ttl))}).
-		Claims(map[string]any{"realm_access": map[string]any{"roles": roles}}).Serialize()
+		Claims(map[string]any{"given_name": "Name", "family_name": "Of " + sub, "realm_access": map[string]any{"roles": roles}}).Serialize()
 	return raw
 }
 
@@ -175,6 +175,9 @@ func TestToken(t *testing.T) {
 func TestLifecycle(t *testing.T) {
 	e, _ := setup(t)
 	one, two := e.ask("alice", "one", ""), e.ask("bob", "two", `,"askForMe":false`)
+	if one.User.Name != "Name Of alice" { // the client has sent another one
+		t.Fatal("name", one.User.Name)
+	}
 	if one.User.SerialUserID != "alice" || !one.AskForMe || two.AskForMe || one.Event != "galaxy" {
 		t.Fatalf("%+v %+v", one, two)
 	}
@@ -206,6 +209,19 @@ func TestLifecycle(t *testing.T) {
 	act(`{"action":"hasBeenAsked","questionId":"nope"}`, 404)
 	act(`{"action":"nope"}`, 400)
 	e.post("ask", "alice", `{"question":{"content":"x"},"user":{"name":"N","gender":"?","galaxyRoom":"R"}}`, 400)
+}
+
+func TestFullName(t *testing.T) {
+	for want, c := range map[string]Claims{
+		"Ann Lee": {GivenName: " Ann", FamilyName: "Lee ", Name: "other"},
+		"Ann":     {GivenName: "Ann"},
+		"A. Lee":  {Name: "A. Lee"},
+		"":        {},
+	} {
+		if got := c.FullName(); got != want {
+			t.Errorf("%+v: %q", c, got)
+		}
+	}
 }
 
 func TestEvents(t *testing.T) {
