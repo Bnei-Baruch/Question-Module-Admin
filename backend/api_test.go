@@ -133,7 +133,7 @@ func (e *testEnv) feed(user string) []Question {
 
 func eventually(t *testing.T, what string, ok func() bool) {
 	t.Helper()
-	for range 300 {
+	for range 750 { // 15 seconds: a hung connection attempt takes 5
 		if ok() {
 			return
 		}

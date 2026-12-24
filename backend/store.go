@@ -47,6 +47,7 @@ func NewStore(opts *mqtt.ClientOptions, prefix string) *Store {
 	var connected atomic.Bool // has been connected before
 	opts.SetOrderMatters(false).
 		SetAutoReconnect(true).
+		SetConnectTimeout(5 * time.Second). // 30 by default: too long without questions if an attempt hangs
 		SetConnectRetry(true).
 		SetConnectRetryInterval(2 * time.Second).
 		SetMaxReconnectInterval(10 * time.Second).
