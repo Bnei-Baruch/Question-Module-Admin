@@ -32,6 +32,7 @@ healthy() { # port
 [ "$(id -u)" = 0 ] || { echo "root is required"; exit 1; }
 if [ "${1:-}" = rollback ]; then rollback; exit; fi
 
+[ -n "$(systemctl show -p FragmentPath --value $unit)" ] || { echo "$unit is not installed on $(hostname), wrong server?"; exit 1; }
 if [ -n "$(systemctl show -p DropInPaths --value $unit)" ]; then
   echo "$unit has drop-in files, they may override the new unit:"
   systemctl show -p DropInPaths --value $unit

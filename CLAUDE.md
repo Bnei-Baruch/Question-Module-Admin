@@ -40,6 +40,8 @@ Render question text only as plain text, it comes from users.
 
 ## Deploy
 
+The service runs on `5.39.22.198`; `qst.kab.sh` is only a proxy to it.
+
 From a computer: `deploy/deploy.sh root@host`, settings are taken from `backend/.env`. It tries the new
 service next to the running one, makes a backup in `/root/qst-backups` and rolls back if the start fails.
 `deploy/deploy.sh root@host rollback` returns the previous state.
