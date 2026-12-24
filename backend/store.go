@@ -32,10 +32,17 @@ type Store struct {
 	questions    map[string]Question
 	deleted      map[string]time.Time // so that a late retained message does not bring a question back
 	lastRetained time.Time
+	subs         map[chan Change]string // event of every open admin page
+}
+
+// Change is a new state of a question, or its removal.
+type Change struct {
+	Question *Question `json:"question,omitempty"`
+	Removed  string    `json:"removed,omitempty"`
 }
 
 func NewStore(opts *mqtt.ClientOptions, prefix string) *Store {
-	s := &Store{prefix: prefix, questions: map[string]Question{}, deleted: map[string]time.Time{}}
+	s := &Store{prefix: prefix, questions: map[string]Question{}, deleted: map[string]time.Time{}, subs: map[chan Change]string{}}
 	var connected atomic.Bool // has been connected before
 	opts.SetOrderMatters(false).
 		SetAutoReconnect(true).
@@ -103,6 +110,7 @@ func (s *Store) onMessage(_ mqtt.Client, m mqtt.Message) {
 	}
 	if _, known := s.questions[q.ID]; !known {
 		s.questions[q.ID] = q
+		s.notify(q.Event, Change{Question: &q})
 	}
 }
 
@@ -128,7 +136,10 @@ func (s *Store) put(q Question) error {
 		return err
 	}
 	s.mu.Lock()
-	s.questions[q.ID] = q
+	if s.questions[q.ID] != q {
+		s.questions[q.ID] = q
+		s.notify(q.Event, Change{Question: &q})
+	}
 	s.mu.Unlock()
 	return nil
 }
@@ -141,8 +152,53 @@ func (s *Store) remove(q Question) error {
 	s.mu.Lock()
 	delete(s.questions, q.ID)
 	s.deleted[q.ID] = time.Now()
+	s.notify(q.Event, Change{Removed: q.ID})
 	s.mu.Unlock()
 	return nil
+}
+
+// notify needs s.mu. A page that is too slow is disconnected, it will open the list again.
+func (s *Store) notify(event string, c Change) {
+	for ch, e := range s.subs {
+		if e != event {
+			continue
+		}
+		select {
+		case ch <- c:
+		default:
+			delete(s.subs, ch)
+			close(ch)
+		}
+	}
+}
+
+// Subscribe returns the current questions that match and a channel with every later change of
+// the event. The channel is closed when the subscriber has to start again.
+func (s *Store) Subscribe(event string, match func(Question) bool) ([]Question, chan Change) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ch := make(chan Change, 256)
+	s.subs[ch] = event
+	return s.list(match), ch
+}
+
+func (s *Store) Unsubscribe(ch chan Change) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.subs[ch]; ok {
+		delete(s.subs, ch)
+		close(ch)
+	}
+}
+
+// CloseSubscribers ends the open streams, otherwise they would hold the shutdown.
+func (s *Store) CloseSubscribers() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for ch := range s.subs {
+		delete(s.subs, ch)
+		close(ch)
+	}
 }
 
 func (s *Store) republish() {
@@ -214,6 +270,10 @@ func (s *Store) Remove(match func(Question) bool) error {
 func (s *Store) List(match func(Question) bool) []Question {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.list(match)
+}
+
+func (s *Store) list(match func(Question) bool) []Question {
 	list := []Question{}
 	for _, q := range s.questions {
 		if match(q) {

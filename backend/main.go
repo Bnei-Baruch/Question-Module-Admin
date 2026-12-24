@@ -57,11 +57,10 @@ func main() {
 		auth:      NewAuth(envList("OIDC_ISSUERS", "https://accounts.kab.info/auth/realms/main"), envList("ADMIN_ROLES", "")),
 		translate: googleTranslate(env("TRANSLATE_URL", googleTranslateURL), env("GOOGLE_TRANSLATE_API_KEY", "")),
 		events:    events,
-		mqttURL:   env("MQTT_WS_URL", ""),
-		prefix:    prefix,
 		staticDir: env("STATIC_DIR", "dist"),
 	}
 	server := &http.Server{Addr: ":" + env("PORT", "2200"), Handler: api.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	server.RegisterOnShutdown(store.CloseSubscribers)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

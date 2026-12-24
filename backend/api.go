@@ -15,6 +15,7 @@ import (
 const (
 	feedPeriod = 4 * time.Hour
 	maxBody    = 256 << 10
+	heartbeat  = 10 * time.Second
 )
 
 type API struct {
@@ -22,8 +23,6 @@ type API struct {
 	auth      *Auth
 	translate func(ctx context.Context, text string) (string, error)
 	events    []string // the first one is used when a client does not send the event
-	mqttURL   string   // for the admin page
-	prefix    string
 	staticDir string
 }
 
@@ -72,6 +71,7 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("POST /api/getQuestions", a.auth.Operator(a.getQuestions))
 	mux.HandleFunc("POST /api/questionAction", a.auth.Operator(a.questionAction))
 	mux.HandleFunc("GET /api/config", a.auth.Operator(a.config))
+	mux.HandleFunc("GET /api/live", a.auth.Operator(a.live))
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "not found")
 	})
@@ -111,7 +111,7 @@ func (a *API) static(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) config(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"events": a.events, "mqttUrl": a.mqttURL, "topicPrefix": a.prefix})
+	writeJSON(w, http.StatusOK, map[string]any{"events": a.events})
 }
 
 func (a *API) ask(w http.ResponseWriter, r *http.Request) {
@@ -226,9 +226,62 @@ func (a *API) getQuestions(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, a.store.List(func(q Question) bool {
+	writeJSON(w, http.StatusOK, a.store.List(openIn(event)))
+}
+
+// openIn matches the questions of the event that operators still have to deal with.
+func openIn(event string) func(Question) bool {
+	return func(q Question) bool {
 		return q.Event == event && !q.Clear && !q.HasBeenAsked && !q.Discard
-	}))
+	}
+}
+
+// live streams JSON lines to the admin: {"questions": [...]} first, then every Change.
+// Empty lines are sent to notice a broken connection.
+func (a *API) live(w http.ResponseWriter, r *http.Request) {
+	event, ok := a.event(w, r.URL.Query().Get("event"))
+	if !ok {
+		return
+	}
+	questions, changes := a.store.Subscribe(event, openIn(event))
+	defer a.store.Unsubscribe(changes)
+
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	w.Header().Set("Cache-Control", "no-cache, no-transform")
+	w.Header().Set("X-Accel-Buffering", "no") // nginx must not hold the stream
+	out, enc := http.NewResponseController(w), json.NewEncoder(w)
+	send := func(write func() error) bool {
+		out.SetWriteDeadline(time.Now().Add(heartbeat))
+		return write() == nil && out.Flush() == nil
+	}
+	if !send(func() error { return enc.Encode(map[string]any{"questions": questions}) }) {
+		return
+	}
+
+	beat := time.NewTicker(heartbeat)
+	defer beat.Stop()
+	// The page comes back with a renewed token.
+	expired := time.NewTimer(time.Until(time.Unix(claimsOf(r).Exp, 0)))
+	defer expired.Stop()
+	for {
+		sent := true
+		select {
+		case <-r.Context().Done():
+			return
+		case <-expired.C:
+			return
+		case <-beat.C:
+			sent = send(func() error { _, err := w.Write([]byte("\n")); return err })
+		case c, open := <-changes:
+			if !open {
+				return
+			}
+			sent = send(func() error { return enc.Encode(c) })
+		}
+		if !sent {
+			return
+		}
+	}
 }
 
 func (a *API) questionAction(w http.ResponseWriter, r *http.Request) {

@@ -6,6 +6,7 @@ import (
 	"crypto/rsa"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -274,5 +275,67 @@ func TestExpire(t *testing.T) {
 	s.Expire(24 * time.Hour)
 	if l := s.List(func(Question) bool { return true }); len(l) != 1 || l[0].ID != "new" {
 		t.Fatal(l)
+	}
+}
+
+func TestLive(t *testing.T) {
+	e, _ := setup(t)
+	e.ask("alice", "one", "")
+	srv := httptest.NewServer(e.h)
+	defer srv.Close()
+	open := func(token string) *http.Response {
+		r, _ := http.NewRequest("GET", srv.URL+"/api/live?event=galaxy", nil)
+		r.Header.Set("Authorization", "Bearer "+token)
+		res, err := http.DefaultClient.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { res.Body.Close() })
+		return res
+	}
+	if c := open("bad").StatusCode; c != 401 {
+		t.Fatal("no token:", c)
+	}
+	in := json.NewDecoder(open(e.token(e.key, e.issuer, "op", time.Hour)).Body)
+	next := func() (m struct {
+		Questions []Question
+		Question  *Question
+		Removed   string
+	}) {
+		t.Helper()
+		if err := in.Decode(&m); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	if m := next(); len(m.Questions) != 1 {
+		t.Fatal(m)
+	}
+	e.ask("alice", "other event", `,"event":"webinar"`)
+	two := e.ask("alice", "two", "")
+	for {
+		m := next()
+		if m.Question == nil || m.Question.Event != "galaxy" {
+			t.Fatal(m)
+		}
+		if m.Question.ID == two.ID {
+			break
+		}
+	}
+	e.post("questionAction", "op", `{"action":"clearAll"}`, 200)
+	for removed := 0; removed < 2; {
+		if next().Removed != "" {
+			removed++
+		}
+	}
+	e.api.store.CloseSubscribers()
+	if err := in.Decode(&struct{}{}); err == nil {
+		t.Fatal("the stream must end")
+	}
+
+	start := time.Now()
+	io.Copy(io.Discard, open(e.token(e.key, e.issuer, "op", 2*time.Second)).Body)
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatal("the stream must end with the token", d)
 	}
 }

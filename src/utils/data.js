@@ -21,7 +21,7 @@ const apiMap = {
     }
 }
 
-const getHeaders = () => {
+export const getHeaders = () => {
     const token = getState().oidcUser.user?.access_token;
     return token ? { Authorization: `Bearer ${token}` } : {};
 }

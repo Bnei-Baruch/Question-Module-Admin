@@ -18,26 +18,39 @@ jobs:
         with:
           node-version: 24
 
-      - name: Install dependencies
-        run: npm install
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
 
       - name: Build frontend
-        run: npm run build
+        run: |
+          npm install
+          npm run build
+
+      - name: Test and build service
+        working-directory: backend
+        run: |
+          go test -race ./...
+          CGO_ENABLED=0 go build -o ../qst .
 
       - name: Write .env for production
+        env:
+          MQTT_URL: ${{ secrets.MQTT_URL }}
+          MQTT_USER: ${{ secrets.MQTT_USER }}
+          MQTT_PASSWORD: ${{ secrets.MQTT_PASSWORD }}
+          GOOGLE_TRANSLATE_API_KEY: ${{ secrets.GOOGLE_TRANSLATE_API_KEY }}
         run: |
-          cat > .env <<EOF
-          PORT=2200
-          MONGO_URI=${{ secrets.MONGO_URI }}
-          GOOGLE_TRANSLATE_API_KEY=${{ secrets.GOOGLE_TRANSLATE_API_KEY }}
-          EOF
+          umask 077
+          echo "PORT=2200" > .env
+          for name in MQTT_URL MQTT_USER MQTT_PASSWORD GOOGLE_TRANSLATE_API_KEY; do
+            [ -n "${!name}" ] || { echo "secret $name is not set"; exit 1; }
+            printf "%s='%s'\n" "$name" "${!name}" >> .env
+          done
 
       - name: Create deployment archive
-        run: |
-          tar czf deploy.tar.gz \
-            dist/ server/ server.js \
-            package.json package-lock.json \
-            .env public/
+        run: tar czf deploy.tar.gz --owner=0 --group=0 qst dist/ .env
 
       - name: Upload archive to server
         uses: appleboy/scp-action@v0.1.7
@@ -55,8 +68,16 @@ jobs:
           username: ${{ secrets.SSH_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           script: |
+            set -e
+            trap 'rm -f /tmp/deploy.tar.gz' EXIT
+            # Until the new unit is installed, the old service must stay as it is.
+            systemctl cat qst.server.service | grep -q '^ExecStart=/opt/qst-admin/qst$' || {
+              echo "Install deploy/qst.server.service first"; exit 1; }
             tar xzf /tmp/deploy.tar.gz -C /opt/qst-admin/
-            cd /opt/qst-admin
-            npm install --omit=dev
             systemctl restart qst.server.service
-            echo "Deploy done — $(date)"
+            for i in $(seq 20); do
+              curl -fsS http://localhost:2200/health_check && { echo " deployed"; exit 0; }
+              sleep 1
+            done
+            journalctl -u qst.server.service -n 30 --no-pager
+            exit 1

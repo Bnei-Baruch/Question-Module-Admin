@@ -13,6 +13,7 @@ import (
 
 type Claims struct {
 	Sub         string `json:"sub"`
+	Exp         int64  `json:"exp"`
 	RealmAccess struct {
 		Roles []string `json:"roles"`
 	} `json:"realm_access"`

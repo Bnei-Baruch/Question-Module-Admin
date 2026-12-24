@@ -24,8 +24,8 @@ All `/api` routes need `Authorization: Bearer <Keycloak access token>` (`auth.go
 `sub` of the token, `serialUserId` in the body is ignored.
 
 - `POST /api/ask`, `POST /api/feed` are used by galaxy3, GalaxyRN and vh-dash. Keep their format.
-- `POST /api/getQuestions`, `POST /api/questionAction`, `GET /api/config` are for the admin and need
-  one of `ADMIN_ROLES`, if it is set.
+- `POST /api/getQuestions`, `POST /api/questionAction`, `GET /api/config`, `GET /api/live` are for the
+  admin and need one of `ADMIN_ROLES`, if it is set.
 - `event` in the body is optional, the default is the first of `EVENTS`.
 
 A question is saved first and translated to Hebrew after that; until then the translation is the
@@ -33,6 +33,11 @@ original text.
 
 ## Admin (`src/`, React + Redux)
 
-`src/utils/live.js` loads the list from the API and applies MQTT messages on top of it. The admin
-never publishes, changes go through `/api/questionAction`. Pages: `/orginaizer`, `/speaker`, `/rav`.
+`src/utils/live.js` reads `/api/live`: the list, then every change of it as a line of JSON. The browser
+never talks to the broker, changes go through `/api/questionAction`. Pages: `/orginaizer`, `/speaker`, `/rav`.
 Render question text only as plain text, it comes from users.
+
+## Deploy
+
+A push to `main` runs `.github/workflows/deploy.yml`: tests, build, copy to `/opt/qst-admin`, restart of
+`qst.server.service`. The unit is `deploy/qst.server.service`, it is installed by hand once.

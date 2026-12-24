@@ -33,7 +33,7 @@ export default function App() {
   }, [signedIn]);
 
   useEffect(() => {
-    if (event) openEvent();
+    if (event) openEvent(event);
   }, [event]);
 
   return (
