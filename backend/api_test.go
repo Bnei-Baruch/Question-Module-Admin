@@ -73,12 +73,15 @@ func setup(t *testing.T) (*testEnv, string) {
 	}))
 	t.Cleanup(idp.Close)
 	_, addr, _ := startBroker(t, "")
-	api := &API{store: openStore(t, addr), auth: NewAuth([]string{idp.URL}, nil), events: []string{"galaxy", "webinar"},
+	api := &API{store: openStore(t, addr), auth: NewAuth([]string{idp.URL}, []string{"gxy_user"}, nil), events: []string{"galaxy", "webinar"},
 		translate: func(_ context.Context, s string) (string, error) { return "HE:" + s, nil }, staticDir: t.TempDir()}
 	return &testEnv{t, api, api.Handler(), idp.URL, key}, addr
 }
 
 func (e *testEnv) token(key *rsa.PrivateKey, issuer, sub string, ttl time.Duration, roles ...string) string {
+	if roles == nil {
+		roles = []string{"gxy_user"} // an approved user
+	}
 	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: jose.JSONWebKey{Key: key, KeyID: "a"}}, nil)
 	if err != nil {
 		e.t.Fatal(err)
@@ -159,14 +162,28 @@ func TestToken(t *testing.T) {
 	if w := e.raw("getQuestions", e.token(e.key, e.issuer, "u", time.Hour, "gxy_user"), `{}`); w.Code != 403 {
 		t.Error("user without the role:", w.Code)
 	}
-	if w := e.raw("getQuestions", e.token(e.key, e.issuer, "u", time.Hour, "qst_admin"), `{}`); w.Code != 200 {
+	if w := e.raw("getQuestions", e.token(e.key, e.issuer, "u", time.Hour, "gxy_user", "qst_admin"), `{}`); w.Code != 200 {
 		t.Error("user with the role:", w.Code)
 	}
 	if w := e.raw("feed", e.token(e.key, e.issuer, "u", time.Hour), `{}`); w.Code != 200 {
 		t.Error("feed must not need the role:", w.Code)
 	}
 
-	down := NewAuth([]string{"http://127.0.0.1:1"}, nil)
+	for _, p := range []string{"ask", "feed", "getQuestions", "questionAction"} {
+		if w := e.raw(p, e.token(e.key, e.issuer, "u", time.Hour, "new_user", "qst_admin"), `{"action":"clearAll"}`); w.Code != 403 {
+			t.Errorf("%s by a user who is not approved: %d", p, w.Code)
+		}
+	}
+	for _, p := range []string{"config", "live"} {
+		r := httptest.NewRequest("GET", "/api/"+p, nil)
+		r.Header.Set("Authorization", "Bearer "+e.token(e.key, e.issuer, "u", time.Hour, "new_user"))
+		w := httptest.NewRecorder()
+		if e.h.ServeHTTP(w, r); w.Code != 403 {
+			t.Errorf("%s by a user who is not approved: %d", p, w.Code)
+		}
+	}
+
+	down := NewAuth([]string{"http://127.0.0.1:1"}, nil, nil)
 	if _, err := down.verify(context.Background(), e.token(e.key, "http://127.0.0.1:1", "u", time.Hour)); !errors.Is(err, errNoKeys) {
 		t.Error("keycloak is down:", err)
 	}

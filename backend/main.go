@@ -54,7 +54,7 @@ func main() {
 
 	api := &API{
 		store:     store,
-		auth:      NewAuth(envList("OIDC_ISSUERS", "https://accounts.kab.info/auth/realms/main"), envList("ADMIN_ROLES", "")),
+		auth:      NewAuth(envList("OIDC_ISSUERS", "https://accounts.kab.info/auth/realms/main"), envList("USER_ROLES", "gxy_user"), envList("ADMIN_ROLES", "")),
 		translate: googleTranslate(env("TRANSLATE_URL", googleTranslateURL), env("GOOGLE_TRANSLATE_API_KEY", "")),
 		events:    events,
 		staticDir: env("STATIC_DIR", "dist"),

@@ -49,7 +49,7 @@ jobs:
             [ -n "${!name}" ] || { echo "secret $name is not set"; exit 1; }
             printf "%s='%s'\n" "$name" "${!name}" >> .env
           done
-          [ -n "$ADMIN_ROLES" ] || echo "::warning::ADMIN_ROLES is not set, everyone who is signed in is an operator"
+          [ -n "$ADMIN_ROLES" ] || echo "::warning::ADMIN_ROLES is not set, every approved user is an operator"
           printf "ADMIN_ROLES='%s'\n" "$ADMIN_ROLES" >> .env
 
       - name: Create deployment archive

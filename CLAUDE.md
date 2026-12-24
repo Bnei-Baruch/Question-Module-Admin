@@ -21,7 +21,8 @@ There is no database. A question is a retained MQTT message in `questions/<event
 message deletes it. The service is the only writer and keeps a copy in memory (`store.go`): it loads
 it from the broker on start and publishes everything again after a reconnect. Questions live 24 hours.
 
-All `/api` routes need `Authorization: Bearer <Keycloak access token>` (`auth.go`). The author's id
+All `/api` routes need `Authorization: Bearer <Keycloak access token>` (`auth.go`) of an account with the role
+`gxy_user` (`USER_ROLES`), it is given after approval; others get 403. The author's id
 and name are taken from the token, `serialUserId` and `user.name` in the body are ignored.
 
 - `POST /api/ask`, `POST /api/feed` are used by galaxy3, GalaxyRN and vh-dash. Keep their format.

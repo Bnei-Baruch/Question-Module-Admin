@@ -31,11 +31,12 @@ func (c *Claims) FullName() string {
 
 type Auth struct {
 	verifiers  []*oidc.IDTokenVerifier
-	adminRoles []string // empty: everyone who is signed in is an operator
+	userRoles  []string // one of them is required for every request
+	adminRoles []string // empty: every user is an operator
 }
 
-func NewAuth(issuers, adminRoles []string) *Auth {
-	a := &Auth{adminRoles: adminRoles}
+func NewAuth(issuers, userRoles, adminRoles []string) *Auth {
+	a := &Auth{userRoles: userRoles, adminRoles: adminRoles}
 	for _, issuer := range issuers {
 		// The keys are loaded on demand, so the service starts even if Keycloak is down.
 		keys := oidc.NewRemoteKeySet(context.Background(), issuer+"/protocol/openid-connect/certs")
@@ -68,11 +69,15 @@ func (a *Auth) verify(ctx context.Context, raw string) (*Claims, error) {
 	return nil, result
 }
 
+func (c *Claims) hasRole(roles []string) bool {
+	return slices.ContainsFunc(roles, func(role string) bool { return slices.Contains(c.RealmAccess.Roles, role) })
+}
+
 type claimsKey struct{}
 
 func claimsOf(r *http.Request) *Claims { return r.Context().Value(claimsKey{}).(*Claims) }
 
-// User lets in everyone with a valid token.
+// User lets in everyone with a valid token and one of the user roles.
 func (a *Auth) User(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		scheme, raw, _ := strings.Cut(r.Header.Get("Authorization"), " ")
@@ -86,6 +91,9 @@ func (a *Auth) User(next http.HandlerFunc) http.HandlerFunc {
 			writeError(w, http.StatusServiceUnavailable, err.Error())
 		case err != nil:
 			writeError(w, http.StatusUnauthorized, err.Error())
+		case !claims.hasRole(a.userRoles):
+			slog.Warn("no user role", "path", r.URL.Path, "sub", claims.Sub)
+			writeError(w, http.StatusForbidden, "the account is not approved yet")
 		default:
 			next(w, r.WithContext(context.WithValue(r.Context(), claimsKey{}, claims)))
 		}
@@ -95,8 +103,7 @@ func (a *Auth) User(next http.HandlerFunc) http.HandlerFunc {
 // Operator additionally requires one of the admin roles, if they are configured.
 func (a *Auth) Operator(next http.HandlerFunc) http.HandlerFunc {
 	return a.User(func(w http.ResponseWriter, r *http.Request) {
-		has := func(role string) bool { return slices.Contains(claimsOf(r).RealmAccess.Roles, role) }
-		if len(a.adminRoles) > 0 && !slices.ContainsFunc(a.adminRoles, has) {
+		if len(a.adminRoles) > 0 && !claimsOf(r).hasRole(a.adminRoles) {
 			writeError(w, http.StatusForbidden, "operator role is required")
 			return
 		}

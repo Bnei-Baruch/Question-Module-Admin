@@ -24,7 +24,7 @@ trap 'rm -rf "$stage"' EXIT
     case $value in *\'*) echo "$name must not contain a single quote"; exit 1;; esac
     printf "%s='%s'\n" $name "$value" >> "$stage/.env"
   done
-  [ -n "${ADMIN_ROLES:-}" ] || echo "WARNING: ADMIN_ROLES is empty, everyone who is signed in is an operator"
+  [ -n "${ADMIN_ROLES:-}" ] || echo "WARNING: ADMIN_ROLES is empty, every approved user is an operator"
 )
 
 (cd backend && go test ./... && GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o "$stage/qst" .)
